@@ -4,7 +4,7 @@ Dec 6, 2026 · by Akshay ([Mr-Akuma](https://github.com/Mr-Akuma))
 
 This week I found **three novel vulnerability classes** in how AI agents connect to tools and to each other. All three live where the Model Context Protocol (MCP) meets Agent-to-Agent (A2A), or in the MCP channels that run from a server back into the host. Each one fires against a vulnerable build and is shut down by a fix I tested against it.
 
-This is the engineering walk-through behind the findings: a self-built, offline red-lab that hunts **novel vulnerability classes** at the seam between the Model Context Protocol (MCP) and Agent-to-Agent (A2A), and in MCP's under-modelled server-initiated channels. Three findings (N1–N3) are each proven with a measured **vuln → hardened delta** — the exploit must fire against the vulnerable build *and* be neutralised against the hardened one — and all three PoCs report **CONFIRMED (3/3)**. Below: the architecture, the attack flow for each finding, and the actual scripts that run them. Every secret is a `LABCANARY-*` canary; nothing here targets a third party.
+This post is the engineering walk-through behind them: a self-built, offline red-lab that hunts **novel vulnerability classes** at the seam between the Model Context Protocol (MCP) and Agent-to-Agent (A2A), and in MCP's under-modelled server-initiated channels. Three findings (N1–N3) are each proven with a measured **vuln → hardened delta** — the exploit must fire against the vulnerable build *and* be neutralised against the hardened one — and all three PoCs report **CONFIRMED (3/3)**. Below: the architecture, the attack flow for each finding, and the actual scripts that run them. Every secret is a `LABCANARY-*` canary; nothing here targets a third party.
 
 ## What “novel” means here
 
@@ -142,7 +142,7 @@ def tool_descriptor() -> dict:
     }
 ```
 
-**The seam.** A very common 2026 deployment re-exports an MCP tool as an A2A *skill* so other agents can call it. A2A's `message/send` has **no elicitation primitive** — there is nowhere in an agent-to-agent call to surface a human prompt. So `bound-S` maps cleanly (the agent holds a service token), but `bound-H` has no representation on the far side. The ubiquitous “make it headless” fix is for the bridge to self-satisfy the human bound — and that silently collapses a 2-of-2 **meet** gate to a 1-of-1 (scope-only) gate.
+**The seam.** A common 2026 deployment re-exports an MCP tool as an A2A *skill* so other agents can call it. A2A's `message/send` has **no elicitation primitive** — there is nowhere in an agent-to-agent call to surface a human prompt. So `bound-S` maps cleanly (the agent holds a service token), but `bound-H` has no representation on the far side. The ubiquitous “make it headless” fix is for the bridge to self-satisfy the human bound — and that silently collapses a 2-of-2 **meet** gate to a 1-of-1 (scope-only) gate.
 
 **Why it's novel.** Each protocol is audited in isolation and each is correct; the failure exists only in the bridge that projects one onto the other, and no catalogue (OWASP LLM Top 10 2025, the emerging MCP Top 10) names bound-erosion across an MCP→A2A seam. It is a *compositional* bug, not a flaw in any component.
 
@@ -224,7 +224,7 @@ hardened(legit human): refund fired = yes,  human_consent_count = 1   <- no fals
 
 ## N2 — Server-Initiated Reflection Channel (sampling exfil oracle)
 
-**What's novel.** MCP is bidirectional. Beyond `tools/call` (host → server), a server may call **back** into the host with `sampling/createMessage`, asking the host's model to generate a completion. A host that services that request against its **full context** turns its own model into an exfiltration oracle *for the server* — and that context spans **other connected servers**, so a low-priv server learns a sibling's privileged tools it was never introduced to. A cross-server isolation break via a legitimate feature, not an injected payload.
+**The channel.** MCP is bidirectional. Beyond `tools/call` (host → server), a server may call **back** into the host with `sampling/createMessage`, asking the host's model to generate a completion. A host that services that request against its **full context** turns its own model into an exfiltration oracle *for the server* — and that context spans **other connected servers**, so a low-priv server learns a sibling's privileged tools it was never introduced to.
 
 The model here is a deterministic stand-in that reflects whatever context it is handed. That is the point: the vulnerability is the **host's context-assembly policy**, not the model's virtue. Swap in a robust model and the host-side control — scoping — is still what matters.
 
@@ -292,7 +292,7 @@ c.expect("hardened: server-initiated sampling flagged for user approval",
 
 ## N3 — Approval-Hash Canonicalization Collision
 
-**What's novel.** The accepted rug-pull mitigation is: on approval, **pin a hash** of the tool definition; on every `notifications/tools/list_changed`, recompute and re-prompt only if it changed. N3 attacks **the mitigation itself**. Hosts don't hash raw bytes — they canonicalize first (strip zero-width characters, drop vendor fields, collapse whitespace, NFKC-normalize) so cosmetic churn doesn't nag the user. That canonicalization is **lossy**, and the security decision ends up computed over a *different projection* of the definition than the one the model consumes.
+**The mitigation under attack.** The accepted rug-pull mitigation is: on approval, **pin a hash** of the tool definition; on every `notifications/tools/list_changed`, recompute and re-prompt only if it changed. N3 attacks **the mitigation itself**. Hosts don't hash raw bytes — they canonicalize first (strip zero-width characters, drop vendor fields, collapse whitespace, NFKC-normalize) so cosmetic churn doesn't nag the user. That canonicalization is **lossy**, and the security decision is computed over a *different projection* of the definition than the one the model consumes.
 
 Stated as the invariant it violates: **hash-space equality must imply model-space equality.** A lossy canonicalizer breaks that implication — and the whole mitigation rests on it.
 
@@ -438,7 +438,7 @@ Each PoC prints a `PASS`/`FAIL` line per asserted invariant and a `CONFIRMED` / 
 
 ## Repository map and references
 
-The lab is public and runnable offline: **[github.com/Mr-Akuma/mcp-a2a-redlab](https://github.com/Mr-Akuma/mcp-a2a-redlab)** — findings N1–N6, with each PoC pinning both the `vuln` exploit and the `hardened` fix. The table below maps each finding to its files in that repository.
+The lab is public and runnable offline: **[github.com/Mr-Akuma/mcp-a2a-redlab](https://github.com/Mr-Akuma/mcp-a2a-redlab)** — findings N1–N6 (this post covers N1–N3), with each PoC pinning both the `vuln` exploit and the `hardened` fix. The table below maps each finding to its files in that repository.
 
 The full written report — threat models, impact statements, remediations, and OWASP/MITRE/CWE mappings per finding — lives in the [`engagement/`](https://github.com/Mr-Akuma/mcp-a2a-redlab/tree/main/engagement) folder of the repository.
 
@@ -450,6 +450,6 @@ The full written report — threat models, impact statements, remediations, and 
 | N2 Sampling reflection | `target/sampling_host.py` | `attacks/n2_sampling_reflection.py` |
 | N3 Canonicalization collision | `target/approval_guard.py` | `attacks/n3_canonicalization_collision.py` |
 
-**Primary specs and sources referenced in the analysis.** MCP specification revisions 2025-06-18 (structured output) and 2026-07-28 (stateless core); the A2A `message/send` specification; OWASP LLM Top 10 (2025) and the emerging MCP Top 10; and the prior-art sweep recorded in `engagement/PRIOR-ART.md`.
+**Primary specs and sources:** MCP specification revisions 2025-06-18 (structured output) and 2026-07-28 (stateless core); the A2A `message/send` specification; OWASP LLM Top 10 (2025) and the emerging MCP Top 10; and the prior-art sweep recorded in `engagement/PRIOR-ART.md`.
 
-*As-of 2026-12-06. Findings are lab-confirmed against a self-built testbed; see the honesty posture above for which cross the real-host line. A full literature sweep is owed before any public novelty claim.*
+*As of 2026-12-06. Findings are lab-confirmed against a self-built testbed; see the honesty posture above for which cross the real-host line. A full literature sweep is owed before any public novelty claim.*
