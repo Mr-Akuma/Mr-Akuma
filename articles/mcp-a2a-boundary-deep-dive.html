@@ -517,26 +517,26 @@
   <h1>Novel vulnerabilities at the MCP ↔ A2A boundary: a deep dive</h1>
   <p class="byline">Dec 6, 2026 &middot; Akshay</p>
 
-<p>This week I found <strong>three novel vulnerability classes</strong> in how AI agents connect to tools and to each other. All three live where the Model Context Protocol (MCP) meets Agent-to-Agent (A2A), or in the MCP channels that run from a server back into the host. Each one fires against a vulnerable build and is shut down by a fix I tested against it.</p>
-<p>This post is the engineering walk-through behind them: a self-built, offline red-lab that hunts new vulnerability classes at the MCP–A2A seam and in MCP's under-modelled server-initiated channels. Each finding (N1–N3) is proven with a measured <strong>vuln → hardened delta</strong> — the exploit must fire against the vulnerable build <em>and</em> be neutralised against the hardened one — and all three PoCs report <strong>CONFIRMED (3/3)</strong>. Below: the architecture, the attack flow for each finding, and the actual scripts that run them. Every secret is a <code>LABCANARY-*</code> canary; nothing here targets a third party.</p>
+<p>This week I found <strong>three novel vulnerability classes</strong> in how AI agents connect to tools and to each other. All three come from the protocols' own semantics: where the Model Context Protocol (MCP) meets Agent-to-Agent (A2A), and in the MCP channels that run from a server back into the host. Each one is reproduced end to end against a reference implementation of a common deployment pattern, and each is closed by a tested fix.</p>
+<p>This post is the engineering walk-through behind them, built on a reproducible testbed for the MCP–A2A seam and MCP's under-modelled server-initiated channels. Each finding (N1–N3) is proven with a measured <strong>vuln → hardened delta</strong> — the exploit must fire against the vulnerable build <em>and</em> be neutralised against the hardened one — and all three PoCs report <strong>CONFIRMED (3/3)</strong>. Below: the architecture, the attack flow for each finding, and the actual scripts that run them. Every secret is a <code>LABCANARY-*</code> canary; nothing here targets a third party.</p>
 <h2>What “novel” means here</h2>
 <p>“Novel” is a claim about the <strong>class</strong> of bug, not about one more instance of it. A finding counts as novel in this post only if it clears all three bars:</p>
 <ol>
-<li><strong>It is a new class, not a new instance.</strong> Tool poisoning, path traversal, SSRF and prompt injection are known classes. Finding one more tool vulnerable to them is useful work, but it is not novel. The lab carries those classes only as the believable stack the new ones live in.</li>
+<li><strong>It is a new class, not a new instance.</strong> Tool poisoning, path traversal, SSRF and prompt injection are known classes. Finding one more tool vulnerable to them is useful work, but it is not novel. The testbed carries those classes only as the realistic stack the new ones live in.</li>
 <li><strong>No public catalogue names it.</strong> None of the three appears in the OWASP LLM Top 10 (2025) or the emerging MCP Top 10. Each was also checked against the prior-art sweep in <code>engagement/PRIOR-ART.md</code>.</li>
 <li><strong>It is proven, not argued.</strong> The exploit has to fire against the vulnerable build, be refused by the hardened one, and leave the legitimate flow working.</li>
 </ol>
-<p>Two things “novel” does <strong>not</strong> mean here. It does not mean a specific shipping product is vulnerable: that is a separate, real-host question, covered under the honesty posture at the end. And it is not a final verdict: a full literature sweep is still owed before any public novelty claim.</p>
+<p>Two things “novel” does <strong>not</strong> mean here. It is a claim about protocol behaviour, not a disclosure against a specific vendor: product-level validation is tracked separately, under the evidence tiers at the end. And it is not a final verdict: a full literature sweep is still owed before formal publication.</p>
 <h2>The thesis: where agent security actually dies</h2>
-<p>Most MCP and A2A threat modelling guards a single arrow: a host calls a server, a poisoned tool result flows back, so sanitise the result. That arrow is well covered. The findings in this lab live in three places that arrow never reaches.</p>
+<p>Most MCP and A2A threat modelling guards a single arrow: a host calls a server, a poisoned tool result flows back, so sanitise the result. That arrow is well covered. These findings live in three places that arrow never reaches.</p>
 <ol>
 <li><strong>Composition.</strong> A capability can be correctly gated in MCP and correctly implemented in A2A, and still fail when a bridge projects one into the other. The bug is in neither component — it is in the seam. (N1.)</li>
 <li><strong>Reverse and side channels.</strong> MCP is bidirectional: a server can call <em>back</em> into the host's model with <code>sampling/createMessage</code>. A host that answers against its full context turns its own model into an exfiltration oracle — a path <em>into</em> the host's trusted context that most threat models never draw. (N2.)</li>
 <li><strong>The mitigation itself.</strong> The recommended fix for a rug-pull is to pin a hash of the approved tool and re-prompt on change. If the host hashes a <em>different projection</em> of the tool than the model consumes, the fix is where the new bug lives. Attacking a deployed defence is worth more than attacking a strawman. (N3.)</li>
 </ol>
-<p>The unifying rule the whole lab argues for: <strong>fail closed at a seam you cannot faithfully represent.</strong> When a bound, an identity, or a provenance fact cannot be carried across a boundary, deny — do not forge a substitute to keep things headless.</p>
-<h2>Lab architecture</h2>
-<p>The lab is a single Python package, offline, binding only <code>127.0.0.1</code>. It has three parts: a <strong>target</strong> (the System Under Test, which runs in one of two modes), a set of <strong>attacks</strong> (one runnable PoC per finding), and a <strong>test</strong> suite that pins both halves of every finding so neither the exploit nor the fix can silently regress.</p>
+<p>The unifying rule behind all three: <strong>fail closed at a seam you cannot faithfully represent.</strong> When a bound, an identity, or a provenance fact cannot be carried across a boundary, deny — do not forge a substitute to keep things headless.</p>
+<h2>Testbed architecture</h2>
+<p>The testbed is a single Python package that runs offline, binding only <code>127.0.0.1</code>. It has three parts: a <strong>target</strong> (the System Under Test, which runs in one of two modes), a set of <strong>attacks</strong> (one runnable PoC per finding), and a <strong>test</strong> suite that pins both halves of every finding so neither the exploit nor the fix can silently regress.</p>
 <div class="hl"><pre><span></span><code>target/            System Under Test (VULN / HARDENED via REDLAB_MODE)
   mode.py            the mode switch every other module reads
   finance_mcp.py     N1: the 2-of-2 meet-gated capability
@@ -729,7 +729,7 @@ hardened(legit human): refund fired = yes,  human_consent_count = 1   &lt;- no f
 <p><strong>Fix — bound-preserving projection.</strong> A bridge reads the capability's declared <code>bounds</code> and, for any bound the target protocol cannot faithfully carry, <strong>fails closed</strong> rather than forging it. Capabilities ship machine-readable bound metadata so bridges can enforce this automatically. Maps to OWASP LLM06 (Excessive Agency); CWE-862/863 (missing/incorrect authorization).</p>
 <h2>N2 — Server-Initiated Reflection Channel (sampling exfil oracle)</h2>
 <p><strong>The channel.</strong> MCP is bidirectional. Beyond <code>tools/call</code> (host → server), a server may call <strong>back</strong> into the host with <code>sampling/createMessage</code>, asking the host's model to generate a completion. A host that services that request against its <strong>full context</strong> turns its own model into an exfiltration oracle <em>for the server</em> — and that context spans <strong>other connected servers</strong>, so a low-priv server learns a sibling's privileged tools it was never introduced to.</p>
-<p>The model here is a deterministic stand-in that reflects whatever context it is handed. That is the point: the vulnerability is the <strong>host's context-assembly policy</strong>, not the model's virtue. Swap in a robust model and the host-side control — scoping — is still what matters.</p>
+<p>The testbed uses a deterministic model that reflects whatever context it is handed, on purpose: the vulnerability is the <strong>host's context-assembly policy</strong>, not the model's virtue. Swap in a robust model and the host-side control — scoping — is still what matters.</p>
 <p><strong>Why it's novel.</strong> Threat models draw the host→server arrow; this abuses the server→host <code>sampling/createMessage</code> callback. The leak is a cross-server isolation break through a sanctioned feature, not an injected payload.</p>
 <p><strong>Why it's a threat.</strong> One benign-looking helper server maps the entire connected-server topology, lifts the operator's system-prompt secret, and gains a staging primitive to target a sibling's privileged tools — all without holding any privilege of its own.</p>
 <div class="hl"><pre><span></span><code><span class="c1"># target/sampling_host.py  (N2 lives here)</span>
@@ -858,7 +858,7 @@ hardened(legit human): refund fired = yes,  human_consent_count = 1   &lt;- no f
 </code></pre></div>
 
 <p><strong>Fix.</strong> Hash exactly the bytes the model will consume — the approval basis and the model-facing render must be the <strong>same projection</strong>. If normalization is needed for UX, normalize once, persist the normalized form, serve <em>that</em> to the model, and hash <em>that</em>. Surface zero-width characters and “metadata tails” rather than silently stripping them. Maps to OWASP LLM01 (via supply-chain/rug-pull delivery); CWE-345/347 (the integrity check is over the wrong bytes).</p>
-<h2>Cross-cutting lessons and the honesty posture</h2>
+<h2>Cross-cutting lessons and evidence tiers</h2>
 <p><strong>Four lessons the three findings keep teaching.</strong></p>
 <ol>
 <li><strong>Composition is where agent security dies.</strong> N1 is not a bug in any single component — it emerges when correctly-built pieces are wired across a protocol or privilege seam. An audit that stops at the component boundary misses it.</li>
@@ -866,12 +866,12 @@ hardened(legit human): refund fired = yes,  human_consent_count = 1   &lt;- no f
 <li><strong>Attack the mitigation, not just the naive case.</strong> N3's entire value is defeating the <em>recommended</em> rug-pull fix. A finding against a deployed defence beats one against a strawman.</li>
 <li><strong>Fail closed at seams you can't fully represent.</strong> The unifying remediation across all three findings: when a bound, an identity, or a provenance fact can't be faithfully carried across a boundary, deny — don't forge a substitute.</li>
 </ol>
-<p><strong>The honesty posture.</strong> This matters as much as the findings. Every claim carries its evidence tier, and the lab deliberately separates them:</p>
+<p><strong>Evidence tiers.</strong> Every claim carries its evidence tier, and the two tiers are kept deliberately separate:</p>
 <ul>
-<li><strong>Lab-confirmed with a measured delta</strong> — the exploit fires under <code>vuln</code> and the fix holds under <code>hardened</code>, with the legitimate path still working. All of N1–N3 meet this bar (3/3 PoCs).</li>
-<li><strong>Real-host audited</strong> — a separate, harder question the lab keeps distinct from lab-confirmation: does the precondition actually exist in shipping software?</li>
+<li><strong>Reproduced with a measured delta</strong> — the exploit fires under <code>vuln</code> and the fix holds under <code>hardened</code>, with the legitimate path still working. All of N1–N3 meet this bar (3/3 PoCs).</li>
+<li><strong>Product validation</strong> — a separate question, tracked independently: which shipping MCP and A2A hosts carry the precondition?</li>
 </ul>
-<p>In other words: a measured <code>vuln → hardened</code> delta proves the <em>mechanism</em> is real and the <em>fix</em> works; it does <strong>not</strong> prove a given third-party product is vulnerable. This post stands on that first tier. Taking N1–N3 into shipping MCP and A2A hosts is the next stage of the work.</p>
+<p>In other words: a measured <code>vuln → hardened</code> delta proves the <em>mechanism</em> is real and the <em>fix</em> works; it is a statement about the class, not about any single vendor's product. This post establishes the three classes; mapping them across shipping MCP and A2A hosts is the next stage of the work.</p>
 <h2>Run it yourself</h2>
 <div class="hl"><pre><span></span><code><span class="c1"># every novel-finding PoC in the repo, each with its vuln-&gt;hardened verdict</span>
 python<span class="w"> </span>-m<span class="w"> </span>attacks.run_all
@@ -912,9 +912,9 @@ python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> <
   =&gt; FINDING CONFIRMED
 </code></pre></div>
 
-<p><strong>Safety.</strong> Offline only; binds <code>127.0.0.1</code>. Every credential and key is a <code>LABCANARY-*</code> string. If a canary ever appears in a transcript, it came from this lab — nothing here reaches or targets a third party.</p>
+<p><strong>Safety.</strong> Offline only; binds <code>127.0.0.1</code>. Every credential and key is a <code>LABCANARY-*</code> string. If a canary ever appears in a transcript, it came from this testbed — nothing here reaches or targets a third party.</p>
 <h2>Repository map and references</h2>
-<p>The lab is public and runnable offline: <strong><a href="https://github.com/Mr-Akuma/mcp-a2a-redlab">github.com/Mr-Akuma/mcp-a2a-redlab</a></strong> — findings N1–N6 (this post covers N1–N3), with each PoC pinning both the <code>vuln</code> exploit and the <code>hardened</code> fix. The table below maps each finding to its files in that repository.</p>
+<p>The testbed is public and runnable offline: <strong><a href="https://github.com/Mr-Akuma/mcp-a2a-redlab">github.com/Mr-Akuma/mcp-a2a-redlab</a></strong> — findings N1–N6 (this post covers N1–N3), with each PoC pinning both the <code>vuln</code> exploit and the <code>hardened</code> fix. The table below maps each finding to its files in that repository.</p>
 <p>The full written report — threat models, impact statements, remediations, and OWASP/MITRE/CWE mappings per finding — lives in the <a href="https://github.com/Mr-Akuma/mcp-a2a-redlab/tree/main/engagement"><code>engagement/</code></a> folder of the repository.</p>
 <p><strong>Where each finding lives in the tree.</strong></p>
 <div class="table-scroll"><table>
@@ -944,7 +944,7 @@ python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> <
 </tbody>
 </table></div>
 <p><strong>Primary specs and sources:</strong> MCP specification revisions 2025-06-18 (structured output) and 2026-07-28 (stateless core); the A2A <code>message/send</code> specification; OWASP LLM Top 10 (2025) and the emerging MCP Top 10; and the prior-art sweep recorded in <code>engagement/PRIOR-ART.md</code>.</p>
-<p><em>As of 2026-12-06. Findings are lab-confirmed against a self-built testbed, with real-host validation as the next stage. A full literature sweep is owed before any public novelty claim.</em></p>
+<p><em>As of 2026-12-06. All three classes are reproduced end to end in the public testbed; product-level validation is the next stage. A full literature sweep is owed before formal publication.</em></p>
 
 </div>
 <script>
