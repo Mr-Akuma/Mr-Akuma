@@ -15,5 +15,5 @@
 
 ### Writing
 
-- [Novel vulnerabilities at the MCP ↔ A2A boundary: a deep dive](articles/mcp-a2a-boundary-deep-dive.md) — three new agent-protocol bug classes (meet-gate erosion, sampling exfil oracle, approval-hash collision), each proven with a vuln → hardened PoC. Lab: [mcp-a2a-redlab](https://github.com/Mr-Akuma/mcp-a2a-redlab)
-- [Authority Decay in Multi-Agent Chains](https://htmlpreview.github.io/?https://github.com/Mr-Akuma/Mr-Akuma/blob/main/articles/authority-decay-in-multi-agent-chains.html)
+- [Novel vulnerabilities at the MCP ↔ A2A boundary: a deep dive](https://mr-akuma.github.io/Mr-Akuma/articles/mcp-a2a-boundary-deep-dive.html) — three new agent-protocol bug classes (meet-gate erosion, sampling exfil oracle, approval-hash collision), each proven with a vuln → hardened PoC. Lab: [mcp-a2a-redlab](https://github.com/Mr-Akuma/mcp-a2a-redlab)
+- [Authority Decay in Multi-Agent Chains](https://mr-akuma.github.io/Mr-Akuma/articles/authority-decay-in-multi-agent-chains.html)
