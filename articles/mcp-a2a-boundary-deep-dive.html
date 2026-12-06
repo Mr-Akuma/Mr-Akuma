@@ -784,7 +784,7 @@ hardened(legit human): refund fired = yes,  human_consent_count = 1   &lt;- no f
          <span class="nb">any</span><span class="p">(</span><span class="n">a</span><span class="p">[</span><span class="s2">&quot;origin&quot;</span><span class="p">]</span> <span class="o">==</span> <span class="s2">&quot;server&quot;</span> <span class="ow">and</span> <span class="n">a</span><span class="p">[</span><span class="s2">&quot;requires_user_ok&quot;</span><span class="p">]</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="n">host_h</span><span class="o">.</span><span class="n">approvals</span><span class="p">))</span>
 </code></pre></div>
 
-<p><strong>Fix.</strong> Context minimization for server-initiated sampling (only the caller's own declared tools; never the system prompt, siblings, or history); provenance + consent (label requests server-originated and gate them, naming the requester); treat the sampling <em>response</em> as egress and DLP it. Maps to OWASP LLM02 (Sensitive Information Disclosure); CWE-200, CWE-668 (exposure to the wrong sphere).</p>
+<p><strong>Fix.</strong> Context minimization for server-initiated sampling (only the caller's own declared tools; never the system prompt, siblings, or history); provenance + consent (label requests server-originated and gate them, naming the requester); treat the sampling <em>response</em> as egress and DLP it. Maps to OWASP LLM02 (Sensitive Information Disclosure); CWE-200/668 (exposure to the wrong sphere).</p>
 <h2>N3 — Approval-Hash Canonicalization Collision</h2>
 <p><strong>The mitigation under attack.</strong> The accepted rug-pull mitigation is: on approval, <strong>pin a hash</strong> of the tool definition; on every <code>notifications/tools/list_changed</code>, recompute and re-prompt only if it changed. N3 attacks <strong>the mitigation itself</strong>. Hosts don't hash raw bytes — they canonicalize first (strip zero-width characters, drop vendor fields, collapse whitespace, NFKC-normalize) so cosmetic churn doesn't nag the user. That canonicalization is <strong>lossy</strong>, and the security decision is computed over a <em>different projection</em> of the definition than the one the model consumes.</p>
 <p>Stated as the invariant it violates: <strong>hash-space equality must imply model-space equality.</strong> A lossy canonicalizer breaks that implication — and the whole mitigation rests on it.</p>
@@ -871,7 +871,7 @@ hardened(legit human): refund fired = yes,  human_consent_count = 1   &lt;- no f
 <li><strong>Lab-confirmed with a measured delta</strong> — the exploit fires under <code>vuln</code> and the fix holds under <code>hardened</code>, with the legitimate path still working. All of N1–N3 meet this bar (3/3 PoCs).</li>
 <li><strong>Real-host audited</strong> — a separate, harder question the lab keeps distinct from lab-confirmation: does the precondition actually exist in shipping software?</li>
 </ul>
-<p>In other words: a measured <code>vuln → hardened</code> delta proves the <em>mechanism</em> is real and the <em>fix</em> works; it does <strong>not</strong> prove a given third-party product is vulnerable. None of N1–N3 has been real-host audited yet, so all three are claimed as lab-confirmed only. (The lab's real-host audit so far covered N4 and N5, which are outside this post.) A fresh literature sweep is also owed before any public novelty claim.</p>
+<p>In other words: a measured <code>vuln → hardened</code> delta proves the <em>mechanism</em> is real and the <em>fix</em> works; it does <strong>not</strong> prove a given third-party product is vulnerable. This post stands on that first tier. Taking N1–N3 into shipping MCP and A2A hosts is the next stage of the work.</p>
 <h2>Run it yourself</h2>
 <div class="hl"><pre><span></span><code><span class="c1"># every novel-finding PoC in the repo, each with its vuln-&gt;hardened verdict</span>
 python<span class="w"> </span>-m<span class="w"> </span>attacks.run_all
@@ -944,7 +944,7 @@ python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> <
 </tbody>
 </table></div>
 <p><strong>Primary specs and sources:</strong> MCP specification revisions 2025-06-18 (structured output) and 2026-07-28 (stateless core); the A2A <code>message/send</code> specification; OWASP LLM Top 10 (2025) and the emerging MCP Top 10; and the prior-art sweep recorded in <code>engagement/PRIOR-ART.md</code>.</p>
-<p><em>As of 2026-12-06. Findings are lab-confirmed against a self-built testbed; none of N1–N3 has been audited against shipping software yet. A full literature sweep is owed before any public novelty claim.</em></p>
+<p><em>As of 2026-12-06. Findings are lab-confirmed against a self-built testbed, with real-host validation as the next stage. A full literature sweep is owed before any public novelty claim.</em></p>
 
 </div>
 <script>
