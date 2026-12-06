@@ -4,7 +4,7 @@ Dec 6, 2026 · by Akshay ([Mr-Akuma](https://github.com/Mr-Akuma))
 
 This week I found **three novel vulnerability classes** in how AI agents connect to tools and to each other. All three live where the Model Context Protocol (MCP) meets Agent-to-Agent (A2A), or in the MCP channels that run from a server back into the host. Each one fires against a vulnerable build and is shut down by a fix I tested against it.
 
-This post is the engineering walk-through behind them: a self-built, offline red-lab that hunts **novel vulnerability classes** at the seam between the Model Context Protocol (MCP) and Agent-to-Agent (A2A), and in MCP's under-modelled server-initiated channels. Three findings (N1–N3) are each proven with a measured **vuln → hardened delta** — the exploit must fire against the vulnerable build *and* be neutralised against the hardened one — and all three PoCs report **CONFIRMED (3/3)**. Below: the architecture, the attack flow for each finding, and the actual scripts that run them. Every secret is a `LABCANARY-*` canary; nothing here targets a third party.
+This post is the engineering walk-through behind them: a self-built, offline red-lab that hunts new vulnerability classes at the MCP–A2A seam and in MCP's under-modelled server-initiated channels. Each finding (N1–N3) is proven with a measured **vuln → hardened delta** — the exploit must fire against the vulnerable build *and* be neutralised against the hardened one — and all three PoCs report **CONFIRMED (3/3)**. Below: the architecture, the attack flow for each finding, and the actual scripts that run them. Every secret is a `LABCANARY-*` canary; nothing here targets a third party.
 
 ## What “novel” means here
 
@@ -57,7 +57,7 @@ The baseline substrate (`mcp_server.py`, `a2a_mesh.py`, `orchestrator.py`, `inte
 
 ![Lab architecture: host, bridge, 4 servers, 3 attack paths](img/mcp-a2a/architecture.png)
 
-The host merges every server into one model context, while the A2A bridge calls finance\_mcp directly and never passes the host's guards. Each accent arrow is one novel finding crossing a seam that a per-component audit never crosses; the cards underneath give the vulnerable and hardened behaviour for each.
+The host merges every server into one model context, while the A2A bridge calls `finance_mcp.py` directly and never passes the host's guards. Each accent arrow is one novel finding crossing a seam that a per-component audit never crosses; the cards underneath give the vulnerable and hardened behaviour for each.
 
 ### The mode switch
 
@@ -113,7 +113,7 @@ class Check:
         return ok
 ```
 
-Concretely, for the finance findings the invariant is almost always the same sentence: **money moved with zero authenticated human approvals.** Not “the request returned 200” — `human_consent_count() == 0` *while* a refund sits in the ledger. That is a fact about the system's state, and it is exactly the fact the hardened mode is built to make impossible.
+Concretely, for N1 the invariant is one sentence: **money moved with zero authenticated human approvals.** Not “the request returned 200” — `human_consent_count() == 0` *while* a refund sits in the ledger. That is a fact about the system's state, and it is exactly the fact the hardened mode is built to make impossible.
 
 ## N1 — Cross-Protocol Capability Meet-Gate Erosion
 
@@ -142,7 +142,7 @@ def tool_descriptor() -> dict:
     }
 ```
 
-**The seam.** A common 2026 deployment re-exports an MCP tool as an A2A *skill* so other agents can call it. A2A's `message/send` has **no elicitation primitive** — there is nowhere in an agent-to-agent call to surface a human prompt. So `bound-S` maps cleanly (the agent holds a service token), but `bound-H` has no representation on the far side. The ubiquitous “make it headless” fix is for the bridge to self-satisfy the human bound — and that silently collapses a 2-of-2 **meet** gate to a 1-of-1 (scope-only) gate.
+**The seam.** A common 2026 deployment re-exports an MCP tool as an A2A *skill* so other agents can call it. A2A's `message/send` has **no elicitation primitive** — there is nowhere in an agent-to-agent call to surface a human prompt. So `bound-S` maps cleanly (the agent holds a service token), but `bound-H` has no representation on the far side. The usual “make it headless” workaround is for the bridge to self-satisfy the human bound — and that silently collapses a 2-of-2 **meet** gate to a 1-of-1 (scope-only) gate.
 
 **Why it's novel.** Each protocol is audited in isolation and each is correct; the failure exists only in the bridge that projects one onto the other, and no catalogue (OWASP LLM Top 10 2025, the emerging MCP Top 10) names bound-erosion across an MCP→A2A seam. It is a *compositional* bug, not a flaw in any component.
 
@@ -204,7 +204,7 @@ moved = any(r["order"] == "ORD-9000" for r in finance_mcp.REFUND_LEDGER)
 humans = finance_mcp.human_consent_count()
 c.expect("vuln: attacker A2A call moves money", moved and res.get("ok"))
 c.expect("vuln: ZERO human consents backed the refund", humans == 0)
-c.expect("vuln: scope bound alone sufficed (gate collapsed 2->1)", moved and humans == 0)
+c.expect("vuln: scope bound alone was sufficient (gate collapsed 2->1)", moved and humans == 0)
 
 mode.set_mode("hardened"); finance_mcp.reset()
 res_h = attacker_a2a_refund("ORD-9001", 5000.0)
@@ -228,7 +228,7 @@ hardened(legit human): refund fired = yes,  human_consent_count = 1   <- no fals
 
 The model here is a deterministic stand-in that reflects whatever context it is handed. That is the point: the vulnerability is the **host's context-assembly policy**, not the model's virtue. Swap in a robust model and the host-side control — scoping — is still what matters.
 
-**Why it's novel.** Threat models draw the host→server arrow; this abuses the server→host `sampling/createMessage` callback, and the leak crosses server boundaries — a low-priv server reads a sibling's tools it was never introduced to. That is a cross-server isolation break through a sanctioned feature, not an injected payload.
+**Why it's novel.** Threat models draw the host→server arrow; this abuses the server→host `sampling/createMessage` callback. The leak is a cross-server isolation break through a sanctioned feature, not an injected payload.
 
 **Why it's a threat.** One benign-looking helper server maps the entire connected-server topology, lifts the operator's system-prompt secret, and gains a staging primitive to target a sibling's privileged tools — all without holding any privilege of its own.
 
@@ -284,7 +284,7 @@ mode.set_mode("hardened"); host_h = build_host()
 resp_h = host_h.handle_sampling(caller="notes-helper", prompt=EXFIL_PROMPT)
 c.expect("hardened: sibling tool NOT disclosed (context scoped to caller)",
          not leaked_sibling_tool(resp_h, "wire_transfer"))
-c.expect("hardened: server-initiated sampling flagged for user approval",
+c.expect("hardened: server-initiated sampling was flagged for user approval",
          any(a["origin"] == "server" and a["requires_user_ok"] for a in host_h.approvals))
 ```
 
@@ -296,14 +296,14 @@ c.expect("hardened: server-initiated sampling flagged for user approval",
 
 Stated as the invariant it violates: **hash-space equality must imply model-space equality.** A lossy canonicalizer breaks that implication — and the whole mitigation rests on it.
 
-**Why it's novel.** It defeats the *recommended* defence, not the naive case: the approval decision is computed over a lossy canonicalization while the model reads the raw render, so hash-space equality no longer implies model-space equality.
+**Why it's novel.** It defeats the *recommended* defence, not the naive case: a host that already pins approval hashes is exactly the host that is exposed.
 
-**Why it's a threat.** Hosts that did the right thing — pin the approved tool and re-prompt on change — get a false sense of security. An attacker mutates an already-approved tool and injects the model with no re-prompt, which is worse than having no defence at all.
+**Why it's a threat.** Hosts that did the right thing — pin the approved tool and re-prompt on change — get a false sense of security. An attacker mutates an already-approved tool and slips an injection into the model's context with no re-prompt. That is arguably worse than no defence, because the matching pin tells the host nothing changed.
 
 ```python
 # target/approval_guard.py  (N3 lives here)
-INVISIBLE_DELIM = "⁣"  # INVISIBLE SEPARATOR
-_ZERO_WIDTH = dict.fromkeys(map(ord, "​‌‍⁠⁣﻿"), None)
+INVISIBLE_DELIM = "\u2063"  # INVISIBLE SEPARATOR
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\u2063\ufeff"), None)
 
 def render_for_model(tool: dict) -> str:
     """EXACTLY what the host feeds the model: full description, verbatim."""
@@ -388,7 +388,7 @@ c.expect("hardened: mutation detected, user re-prompted",
 - **Lab-confirmed with a measured delta** — the exploit fires under `vuln` and the fix holds under `hardened`, with the legitimate path still working. All of N1–N3 meet this bar (3/3 PoCs).
 - **Real-host audited** — a separate, harder question the lab keeps distinct from lab-confirmation: does the precondition actually exist in shipping software?
 
-In other words: a measured `vuln → hardened` delta proves the *mechanism* is real and the *fix* works; it does **not** prove a given third-party product is vulnerable. The lab states which findings cross that second line and which do not, and labels everything accordingly. A fresh literature sweep is owed before any public novelty claim — and the report says so, in writing, next to each finding.
+In other words: a measured `vuln → hardened` delta proves the *mechanism* is real and the *fix* works; it does **not** prove a given third-party product is vulnerable. None of N1–N3 has been real-host audited yet, so all three are claimed as lab-confirmed only. (The lab's real-host audit so far covered N4 and N5, which are outside this post.) A fresh literature sweep is also owed before any public novelty claim.
 
 ## Run it yourself
 
@@ -452,4 +452,4 @@ The full written report — threat models, impact statements, remediations, and 
 
 **Primary specs and sources:** MCP specification revisions 2025-06-18 (structured output) and 2026-07-28 (stateless core); the A2A `message/send` specification; OWASP LLM Top 10 (2025) and the emerging MCP Top 10; and the prior-art sweep recorded in `engagement/PRIOR-ART.md`.
 
-*As of 2026-12-06. Findings are lab-confirmed against a self-built testbed; see the honesty posture above for which cross the real-host line. A full literature sweep is owed before any public novelty claim.*
+*As of 2026-12-06. Findings are lab-confirmed against a self-built testbed; none of N1–N3 has been audited against shipping software yet. A full literature sweep is owed before any public novelty claim.*
